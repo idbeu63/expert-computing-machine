@@ -6277,7 +6277,7 @@ async def api_assistant(request):
                 f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions",
                 headers={"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"},
                 json={
-                    "model": os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct"),
+                    "model": os.getenv("CLOUDFLARE_MODEL", "@cf/google/gemma-4-26b-a4b-it"),
                     "temperature": 0.2,
                     "messages": [
                         {"role": "system", "content": (

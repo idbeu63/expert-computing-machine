@@ -190,7 +190,7 @@ The dashboard AI assistant uses Cloudflare's OpenAI-compatible Workers AI endpoi
 
 - `CLOUDFLARE_API_TOKEN` — a Cloudflare API token with Workers AI permissions (use the Workers AI token template).
 - `CLOUDFLARE_ACCOUNT_ID` — the Cloudflare account ID shown on the Workers AI REST API page.
-- `CLOUDFLARE_MODEL` (optional) — defaults to `@cf/meta/llama-3.1-8b-instruct`.
+- `CLOUDFLARE_MODEL` (optional) — defaults to `@cf/google/gemma-4-26b-a4b-it`.
 
 After saving the variables, redeploy the service. Workers AI has a daily free allocation, not unlimited free usage; see Cloudflare's current pricing and model availability before relying on it.
 
