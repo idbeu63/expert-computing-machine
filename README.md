@@ -182,3 +182,16 @@ BUILD_TAG тепер показує реальну версію (раніше л
 Доступність безкоштовного плану та його ліміти залежать від облікового запису й актуальних умов Mistral. Перевір їх у консолі перед використанням. Ключ зберігай лише у змінних середовища Render — не вставляй його в код, ZIP або чат. Без `MISTRAL_API_KEY` чат покаже повідомлення, що AI не налаштований.
 
 **Обмеження аналітики:** поточна інтеграція передає AI діагностичний знімок бота, а не повну історичну базу всіх угод. Для точних звітів на кшталт «усі прибуткові години XRP за 30 днів» спершу потрібно підключити до AI структуровану історію угод із часом входу/виходу, результатом і комісіями.
+
+
+## AI assistant (Cloudflare Workers AI)
+
+The dashboard AI assistant uses Cloudflare's OpenAI-compatible Workers AI endpoint. Add these environment variables in Render:
+
+- `CLOUDFLARE_API_TOKEN` — a Cloudflare API token with Workers AI permissions (use the Workers AI token template).
+- `CLOUDFLARE_ACCOUNT_ID` — the Cloudflare account ID shown on the Workers AI REST API page.
+- `CLOUDFLARE_MODEL` (optional) — defaults to `@cf/meta/llama-3.1-8b-instruct`.
+
+After saving the variables, redeploy the service. Workers AI has a daily free allocation, not unlimited free usage; see Cloudflare's current pricing and model availability before relying on it.
+
+The Coinbase reference-feed handler ignores products not enabled in `SYMBOLS`, preventing missing-symbol history lookups such as `KeyError('SOLUSDT')`.

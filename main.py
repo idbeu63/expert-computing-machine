@@ -497,7 +497,9 @@ def ref_handle(raw) -> bool:
         if msg.get("type") == "match":
             # real trade: "side" is the MAKER side, so a maker sell = the taker bought
             sym_m = _REF_REV.get(msg.get("product_id"))
-            if sym_m:
+            # Coinbase subscribes to the full reference-product list. Ignore symbols
+            # not enabled in SYMBOLS to avoid KeyError in per-symbol histories.
+            if sym_m and sym_m in SYMBOLS:
                 vf_add(sym_m, time.time(), float(msg["size"]), float(msg["price"]), msg.get("side") == "sell", "matches")
                 return True
             return False
@@ -505,7 +507,7 @@ def ref_handle(raw) -> bool:
             return False
         sym = _REF_REV.get(msg.get("product_id"))
         px = float(msg.get("price"))
-        if not sym or px <= 0:
+        if not sym or sym not in SYMBOLS or px <= 0:
             return False
     except Exception:
         return False
@@ -6233,9 +6235,10 @@ async def api_assistant(request):
     """AI helper: answer questions using a fresh, read-only snapshot of this bot."""
     if request.method != "POST":
         return JSONResponse({"error": "POST required"}, status_code=405)
-    api_key = os.getenv("MISTRAL_API_KEY", "").strip()
-    if not api_key:
-        return JSONResponse({"error": "AI не налаштований: додай MISTRAL_API_KEY у змінні середовища Render."}, status_code=503)
+    api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    if not api_token or not account_id:
+        return JSONResponse({"error": "AI не налаштований: додай CLOUDFLARE_API_TOKEN і CLOUDFLARE_ACCOUNT_ID у змінні середовища Render."}, status_code=503)
     try:
         body = await request.json()
         question = str(body.get("question", "")).strip()
@@ -6271,10 +6274,10 @@ async def api_assistant(request):
     try:
         async with httpx.AsyncClient(timeout=45.0) as client:
             response = await client.post(
-                "https://api.mistral.ai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"},
                 json={
-                    "model": os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
+                    "model": os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct"),
                     "temperature": 0.2,
                     "messages": [
                         {"role": "system", "content": (
@@ -6295,9 +6298,17 @@ async def api_assistant(request):
                 }
             )
         if response.status_code != 200:
-            logger.warning("AI API returned HTTP %s", response.status_code)
-            return JSONResponse({"error": f"Помилка AI API (HTTP {response.status_code}). Перевір MISTRAL_API_KEY, назву моделі та ліміти Mistral."}, status_code=502)
-        answer = response.json()["choices"][0]["message"]["content"].strip()
+            # Cloudflare may return a structured errors[] array; keep the diagnostic
+            # short and never log or return the API token.
+            try:
+                err_data = response.json()
+                details = "; ".join(str(x.get("message", "")) for x in err_data.get("errors", []) if isinstance(x, dict))
+            except Exception:
+                details = response.text[:300]
+            logger.warning("Cloudflare Workers AI returned HTTP %s: %s", response.status_code, details[:300])
+            return JSONResponse({"error": f"Помилка Cloudflare AI (HTTP {response.status_code}). Перевір CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, дозвіл Workers AI та модель. {details[:220]}"}, status_code=502)
+        data = response.json()
+        answer = data["choices"][0]["message"]["content"].strip()
         return JSONResponse({"answer": answer})
     except Exception as e:
         logger.warning("AI assistant request failed: %r", e)
