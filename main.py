@@ -6062,6 +6062,40 @@ for(const sx of ["","15"]){
 refresh();setInterval(refresh,2000);setInterval(tick,700);
 loadCal();setInterval(loadCal,30000);
 </script>
+<style>
+#aiPanel{margin:14px auto;max-width:1180px;padding:14px;border:1px solid var(--line,#333);border-radius:14px;background:var(--panel,#151922)}
+#aiPanel .aihead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;margin-bottom:10px}
+#aiChat{min-height:90px;max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:9px;margin:10px 0}
+.aiMsg{padding:10px 12px;border-radius:10px;white-space:pre-wrap;line-height:1.5;font-size:.86rem;max-width:95%}
+.aiUser{align-self:flex-end;background:#234b70}.aiBot{align-self:flex-start;background:var(--bg2,#222936)}
+.aiControls{display:flex;gap:8px}.aiControls textarea{flex:1;min-width:0;resize:vertical;min-height:48px}
+#aiSend{padding:10px 16px;border:0;border-radius:9px;background:#3478c8;color:white;font-weight:700}
+#aiHint{font-size:.72rem;color:var(--muted);margin-top:7px}
+</style>
+<section id="aiPanel">
+  <div class="aihead"><span>🤖 AI Assistant — аналіз і діагностика</span><span style="font-size:.7rem;color:var(--muted)">тільки читання</span></div>
+  <div id="aiChat"><div class="aiMsg aiBot">Привіт! Запитай, наприклад: «Перевір, чи є помилки в боті» або «Дай аналіз XRP».</div></div>
+  <div class="aiControls"><textarea id="aiQuestion" class="inp" placeholder="Напиши запитання про бота, збої або XRP…"></textarea><button id="aiSend" type="button">Надіслати</button></div>
+  <div id="aiHint">AI аналізує актуальний знімок даних бота. Він не змінює налаштування і не відкриває угоди.</div>
+</section>
+<script>
+(()=>{
+ const chat=document.getElementById('aiChat'), input=document.getElementById('aiQuestion'), send=document.getElementById('aiSend');
+ function add(text,kind){const d=document.createElement('div');d.className='aiMsg '+(kind==='user'?'aiUser':'aiBot');d.textContent=text;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d}
+ async function ask(){
+   const q=input.value.trim();if(!q||send.disabled)return;
+   add(q,'user');input.value='';send.disabled=true;send.textContent='Думаю…';
+   const wait=add('Аналізую актуальні дані бота…','bot');
+   try{
+     const r=await fetch('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
+     const data=await r.json();wait.textContent=data.answer||data.error||'Немає відповіді.';
+   }catch(e){wait.textContent='Не вдалося зв’язатися із сервером AI.'}
+   finally{send.disabled=false;send.textContent='Надіслати';input.focus()}
+ }
+ send.addEventListener('click',ask);
+ input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}});
+})();
+</script>
 </body>
 </html>"""
 
@@ -6192,6 +6226,82 @@ async def api_risk(request):
 
 async def api_learn(request):
     return JSONResponse({"enforce": LEARN_ENFORCE, "state": learn_state, "report": learn_report_text()})
+
+
+
+async def api_assistant(request):
+    """AI helper: answer questions using a fresh, read-only snapshot of this bot."""
+    if request.method != "POST":
+        return JSONResponse({"error": "POST required"}, status_code=405)
+    api_key = os.getenv("MISTRAL_API_KEY", "").strip()
+    if not api_key:
+        return JSONResponse({"error": "AI не налаштований: додай MISTRAL_API_KEY у змінні середовища Render."}, status_code=503)
+    try:
+        body = await request.json()
+        question = str(body.get("question", "")).strip()
+    except Exception:
+        return JSONResponse({"error": "Некоректний запит."}, status_code=400)
+    if not question or len(question) > 2000:
+        return JSONResponse({"error": "Напиши запитання (до 2000 символів)."}, status_code=400)
+
+    # Read-only data: AI can explain and diagnose, but cannot change settings or place trades.
+    try:
+        status_response = await api_status(request)
+        snapshot = json.loads(status_response.body.decode("utf-8"))
+    except Exception as e:
+        snapshot = {"status_snapshot_error": repr(e)[:200]}
+    try:
+        health_response = await health(request)
+        health_data = json.loads(health_response.body.decode("utf-8"))
+    except Exception as e:
+        health_data = {"health_snapshot_error": repr(e)[:200]}
+    context = {
+        "status": snapshot,
+        "health": health_data,
+        "risk_report": risk_report_text(),
+        "learning_report": learn_report_text(),
+        "exchange_feed": ref_diag,
+        "telegram": tg_diag,
+        "verify": verify_diag if "verify_diag" in globals() else {},
+        "recent_logs": [],
+    }
+    # Keep prompt payload bounded and avoid exposing credentials or environment variables.
+    context["status"].pop("history", None)
+    context["status"].pop("markets", None) if len(json.dumps(context["status"], ensure_ascii=False)) > 24000 else None
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            response = await client.post(
+                "https://api.mistral.ai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
+                    "temperature": 0.2,
+                    "messages": [
+                        {"role": "system", "content": (
+                            "Ти AI-асистент для діагностики торгового бота Polymarket та аналізу крипторинку. "
+                            "Відповідай українською, чітко й структуровано. Використовуй лише наданий snapshot "
+                            "для тверджень про поточний стан цього бота. Якщо даних бракує або вони застарілі — "
+                            "скажи це прямо, не вигадуй помилки, ціни чи статистику. Для XRP пояснюй тренд, "
+                            "імпульс, lead, модельну ймовірність і доступну історію; відділяй факти від сценаріїв. "
+                            "Не обіцяй прибуток і нагадуй, що ринковий аналіз не гарантує результату. "
+                            "Ти маєш лише read-only доступ: не можеш змінювати налаштування, запускати чи "
+                            "зупиняти торгівлю або надсилати ордери. Якщо питають про помилки — назви конкретні "
+                            "ознаки з даних і запропонуй перевірки."
+                        )},
+                        {"role": "user", "content": "Дані бота (JSON):\n" +
+                         json.dumps(context, ensure_ascii=False, default=str)[:45000] +
+                         "\n\nЗапит користувача: " + question}
+                    ]
+                }
+            )
+        if response.status_code != 200:
+            logger.warning("AI API returned HTTP %s", response.status_code)
+            return JSONResponse({"error": f"Помилка AI API (HTTP {response.status_code}). Перевір MISTRAL_API_KEY, назву моделі та ліміти Mistral."}, status_code=502)
+        answer = response.json()["choices"][0]["message"]["content"].strip()
+        return JSONResponse({"answer": answer})
+    except Exception as e:
+        logger.warning("AI assistant request failed: %r", e)
+        return JSONResponse({"error": "Не вдалося отримати відповідь AI. Перевір з'єднання та налаштування API."}, status_code=502)
 
 
 async def dashboard(request):
@@ -6496,6 +6606,7 @@ app = Starlette(
     routes=[
         Route("/", dashboard),
         Route("/api/status", api_status),
+        Route("/api/assistant", api_assistant, methods=["POST"]),
         Route("/api/ticks", api_ticks),
         Route("/api/open_debug", api_open_debug),
         Route("/api/tg_test", api_tg_test),
