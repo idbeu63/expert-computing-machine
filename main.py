@@ -853,8 +853,6 @@ PAPER_FEE_RATE = 0.25      # approx. Polymarket crypto taker fee: fee = shares *
 PAPER_COINS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE"]
 PAPER_DEFAULT_ON = ("BTC", "ETH", "SOL", "XRP")
 PAPER_MODEL_HAIRCUT = 0.02   # safety haircut on the model probability
-PAPER_MIN_EDGE_C = max(0.0, float(os.getenv("PAPER_MIN_EDGE_C", "2.0")))  # mandatory net edge in cents/share
-PAPER_BLOCK_HIGH_VOL = os.getenv("PAPER_BLOCK_HIGH_VOL", "true").strip().lower() == "true"
 PAPER_KELLY_CAP = 0.10       # never stake more than 10% of balance
 PAPER_N = 3                  # number of virtual wallets (each has its own settings, balance and history)
 
@@ -1368,17 +1366,6 @@ def _paper_open_w(w: dict, client: httpx.AsyncClient, coin: str, side: str, star
             paper_skip(w, coin, side, start_unix, f"ціна {best*100:.0f}¢ вища за макс. {w['max_price']}¢")
             return
         ctx = ctx or {}
-        # Hard safety gates apply to EVERY wallet (including wallet 1, which can mirror live orders).
-        # Wallet-level min_edge may make this stricter, but can never disable the global floor.
-        if p_model is None or not math.isfinite(float(p_model)) or not 0.0 <= float(p_model) <= 1.0:
-            paper_skip(w, coin, side, start_unix, "немає коректної ймовірності моделі — вхід заборонено")
-            return
-        if PAPER_BLOCK_HIGH_VOL:
-            v = ctx.get("vol") or {}
-            if v.get("active") and int(v.get("level") or 0) >= 2:
-                paper_skip(w, coin, side, start_unix,
-                           f"захист: висока волатильність ({VOL_LEVELS.get(v.get('level'), '')}, ×{(v.get('ratio') or 0):.1f})")
-                return
         pcm = ctx.get("pc_max")
         if pcm is not None and best > pcm + 1e-9:
             paper_skip(w, coin, side, start_unix, f"ціна {best*100:.0f}¢ вища за вигідну {pcm*100:.0f}¢ (комісія + спред)")
@@ -1387,14 +1374,16 @@ def _paper_open_w(w: dict, client: httpx.AsyncClient, coin: str, side: str, star
         if why:
             paper_skip(w, coin, side, start_unix, why)
             return
-        p_eff = float(p_model) - PAPER_MODEL_HAIRCUT
+        p_eff = (p_model - PAPER_MODEL_HAIRCUT) if p_model is not None else None
         c_best = best + fee_per_share(best)
-        edge_best = p_eff - c_best
-        required_edge = max(PAPER_MIN_EDGE_C, float(w.get("min_edge") or 0.0)) / 100.0
-        if edge_best < required_edge:
-            paper_skip(w, coin, side, start_unix,
-                       f"edge {edge_best*100:.1f}¢ < обов'язкового мін. {required_edge*100:.1f}¢ (після haircut і комісії)")
-            return
+        edge_best = (p_eff - c_best) if p_eff is not None else None
+        if w.get("min_edge", 0) > 0:
+            if edge_best is None:
+                paper_skip(w, coin, side, start_unix, "немає моделі для перевірки edge")
+                return
+            if edge_best * 100 < w["min_edge"]:
+                paper_skip(w, coin, side, start_unix, f"edge {edge_best*100:.1f}% < мін. {w['min_edge']:.1f}%")
+                return
         fixed = w["stake_mode"] not in ("pct", "kelly")
         # % and Kelly are taken from the whole account (free balance + money in open positions), so several coins in
         # the same window get the same stake instead of each next one being smaller
@@ -1436,13 +1425,6 @@ def _paper_open_w(w: dict, client: httpx.AsyncClient, coin: str, side: str, star
             return
         fee = shares * PAPER_FEE_RATE * (avg * (1 - avg)) ** 2
         total = cost + fee
-        # Recalculate edge at the actual volume-weighted fill price, including fees/slippage.
-        # This second gate prevents a thin/steep order book from turning a good quote into a bad fill.
-        actual_edge = p_eff - (total / shares)
-        if actual_edge < required_edge:
-            paper_skip(w, coin, side, start_unix,
-                       f"фактичний edge {actual_edge*100:.1f}¢ < мін. {required_edge*100:.1f}¢ після проходу стакана")
-            return
         if fixed and total > w["balance"] + 1e-9:
             paper_skip(w, coin, side, start_unix, f"недостатньо балансу для ставки ${stake:.2f} + комісія (є ${w['balance']:.2f})")
             return
