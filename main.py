@@ -5297,6 +5297,13 @@ async def api_status(request):
     })
 
 
+async def poly_page(request):
+    """POLY 3D status core (poly.html next to main.py)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "poly.html")
+    with open(path, encoding="utf-8") as f:
+        return HTMLResponse(f.read())
+
+
 async def health(request):
     now = time.monotonic()
     return JSONResponse({"ok": True, "chainlink": list(live_chainlink.keys()),
@@ -6634,6 +6641,7 @@ app = Starlette(
         Route("/api/risk", api_risk),
         Route("/api/losses", api_losses),
         Route("/health", health),
+    Route("/poly", poly_page),
     ],
     lifespan=_lifespan,
     middleware=[Middleware(PasswordMiddleware)],
