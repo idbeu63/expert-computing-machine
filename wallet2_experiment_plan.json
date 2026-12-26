@@ -1,0 +1,78 @@
+{
+  "name": "Wallet 2 experimental profitability audit",
+  "mode": "PAPER_ONLY",
+  "based_on": "uploaded bot_state.json.gz",
+  "wallet_index": 1,
+  "wallet_config": {
+    "stake_mode": "usd",
+    "stake_value": 5.0,
+    "min_edge": 0.0,
+    "min_price": 0,
+    "max_price": 99,
+    "use_calib": true,
+    "use_ref": true,
+    "use_flow": true,
+    "vol_guard": true,
+    "coins": [
+      "XRP"
+    ]
+  },
+  "separate_asset_experiments": {
+    "BTC": "Run as a separate paper variant; do not enable together in the baseline.",
+    "ETH": "Run as a separate paper variant; do not enable together in the baseline."
+  },
+  "entry_evaluation": {
+    "required": true,
+    "formula": "EV_per_share = p_model * (1 - entry_price) - (1 - p_model) * entry_price - fees - slippage",
+    "note": "Use probability and price in decimal units. Estimate fees/slippage from actual execution data. Do not treat WR alone as profitability."
+  },
+  "shadow_backtest": {
+    "required": true,
+    "record_each_blocked_signal": true,
+    "fields": [
+      "signal_id",
+      "timestamp",
+      "symbol",
+      "side",
+      "window",
+      "model_probability",
+      "best_ask_at_decision",
+      "spread",
+      "estimated_fee",
+      "estimated_slippage",
+      "block_reason",
+      "virtual_entry_price",
+      "settlement_outcome",
+      "virtual_pnl"
+    ],
+    "settle_after_market_close": true,
+    "never_place_real_orders": true
+  },
+  "validation": {
+    "split": "chronological walk-forward; no random leakage",
+    "report_by": [
+      "symbol",
+      "side",
+      "5m/15m",
+      "entry_price_band",
+      "time_horizon"
+    ],
+    "metrics": [
+      "trade_count",
+      "win_rate",
+      "net_ev",
+      "net_pnl",
+      "ROI",
+      "profit_factor",
+      "max_drawdown",
+      "skip_win_rate"
+    ],
+    "promotion_rule": "Do not promote to live until the strategy is positive after fees/slippage on an independent forward sample with adequate sample size."
+  },
+  "important": [
+    "This is an experimental paper configuration, not a live-trading instruction.",
+    "The original archive files are preserved unchanged.",
+    "The existing bot schema does not show a native EV gate or shadow-trade logger; these require code changes and cannot be activated by JSON alone.",
+    "BTC and ETH are listed as separate experiments, not enabled in the baseline."
+  ]
+}
